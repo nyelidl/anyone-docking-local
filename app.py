@@ -17,7 +17,8 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from heme_state import HemeStateError, detect_heme_centers
+from anyonecandock.heme_state import HemeStateError, detect_heme_centers
+from anyonecandock.rigid_heme import classify_hemes
 
 from core import (
     prepare_receptor,
@@ -4557,7 +4558,10 @@ def _receptor_section(pfx: str, wdir: Path, step_label: str, redock_mode=False):
                         _heme_cif = convert_cif_to_pdb(_scan_path, _heme_scan_path)
                         if not _heme_cif.get("success"):
                             raise HemeStateError(_heme_cif.get("error", "CIF conversion failed"))
-                    _heme_centers = detect_heme_centers(_heme_scan_path)
+                    _rigid = classify_hemes(_heme_scan_path, set())
+                    _heme_centers = detect_heme_centers(_heme_scan_path, _rigid.keys())
+                    for _site, _center in _rigid.items():
+                        st.info(f"Heme {_site}: {_center['template'].name}")
                     if _heme_centers:
                         st.markdown("**Heme state**")
                     for _hc_i, _hc in enumerate(_heme_centers, 1):
@@ -4580,8 +4584,8 @@ def _receptor_section(pfx: str, wdir: Path, step_label: str, redock_mode=False):
                             )
                     st.session_state[pfx + "heme_states"] = _heme_states_for_prep
                 except HemeStateError as _heme_error:
-                    st.error(f"Heme validation: {_heme_error}")
-                    st.session_state[pfx + "heme_states"] = {"__error__": str(_heme_error)}
+                    st.warning(f"Heme preview: {_heme_error}. Preparation validates retained centers after cofactor selection.")
+                    st.session_state[pfx + "heme_states"] = {}
 
             def _lig_label(_r):
                 _ch = _r.get("chain") or "—"
@@ -4847,9 +4851,6 @@ def _receptor_section(pfx: str, wdir: Path, step_label: str, redock_mode=False):
         st.session_state[{"b_": "b_batch_done", "m_": "m_joint_done"}.get(pfx, "docking_done")] = False
 
         _stored_heme_states = st.session_state.get(pfx + "heme_states", {})
-        if "__error__" in _stored_heme_states:
-            st.error(f"❌ Receptor preparation stopped: {_stored_heme_states['__error__']}")
-            st.stop()
 
         # ── Deduplicate identical protein chains ──────────────────────────
         try:
@@ -5086,6 +5087,8 @@ if _shared_status["ready"]:
     JOINT_WORKDIR.mkdir(exist_ok=True)
     from flexible_ui import download as _shared_flex_download
     _shared_flex_download(st, st.session_state["shared_receptor_pdbqt"], "shared_", result_root=WORKDIR)
+elif _shared_status.get("blocked"):
+    st.error(_shared_status["message"])
 else:
     st.info(_shared_status["message"])
 
